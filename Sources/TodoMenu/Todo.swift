@@ -9,6 +9,7 @@ struct Todo: Identifiable, Codable, Equatable {
     var contact: String    // 对接人（可空）
     var createdAt: Date    // 新增时间（系统自动记录）
     var done: Bool         // 是否已完成
+    var pinned: Bool       // 是否置顶
 
     init(
         id: UUID = UUID(),
@@ -17,7 +18,8 @@ struct Todo: Identifiable, Codable, Equatable {
         deadline: Date? = nil,
         contact: String = "",
         createdAt: Date = Date(),
-        done: Bool = false
+        done: Bool = false,
+        pinned: Bool = false
     ) {
         self.id = id
         self.title = title
@@ -26,14 +28,15 @@ struct Todo: Identifiable, Codable, Equatable {
         self.contact = contact
         self.createdAt = createdAt
         self.done = done
+        self.pinned = pinned
     }
 
     // MARK: - 兼容旧数据文件
 
-    /// v0.3 前的数据文件没有 notes 字段：解码时缺省为空串，
+    /// 旧数据缺少 notes / pinned 等后加字段时使用缺省值，
     /// 保证旧 todos.json 直接可用（version 仍为 1，新增字段向后兼容）。
     private enum CodingKeys: String, CodingKey {
-        case id, title, notes, deadline, contact, createdAt, done
+        case id, title, notes, deadline, contact, createdAt, done, pinned
     }
 
     init(from decoder: Decoder) throws {
@@ -45,6 +48,7 @@ struct Todo: Identifiable, Codable, Equatable {
         contact = try c.decodeIfPresent(String.self, forKey: .contact) ?? ""
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         done = try c.decode(Bool.self, forKey: .done)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     }
 
     // MARK: - 紧急度排序

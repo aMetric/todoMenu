@@ -136,7 +136,7 @@ struct PopoverView: View {
                 .foregroundStyle(.secondary)
             if searchText.isEmpty {
                 // 首启微引导：10 秒内能看完的操作提示
-                Text("Enter 保存 · 点圆圈完成 · 悬停可编辑/删除 · Cmd+Shift+T 全局新增")
+                Text("Enter 保存 · 点圆圈完成 · 悬停可置顶/编辑/删除 · Cmd+Shift+T 全局新增")
                     .font(.system(size: 11))
                     .foregroundStyle(.tertiary)
             }

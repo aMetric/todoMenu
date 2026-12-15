@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 列表中的一行：勾选框 + 名称 + 截止时间（短格式）+ 悬停删除。
+/// 列表中的一行：勾选框 + 名称 + 图钉 + 截止时间（短格式）+ 悬停操作。
 /// 鼠标悬停显示 tooltip：名称 / 截止时间 / 对接人 / 新增时间。
 struct TodoRowView: View {
     @EnvironmentObject private var store: TodoStore
@@ -33,6 +33,20 @@ struct TodoRowView: View {
                 .lineLimit(1)
                 .strikethrough(todo.done)
                 .foregroundStyle(titleColor)
+
+            // 图钉跟在标题后，悬停时不会挤动标题；置顶后常显
+            if todo.pinned || isHovering {
+                Button {
+                    store.togglePin(todo.id)
+                } label: {
+                    Image(systemName: todo.pinned ? "pin.fill" : "pin")
+                        .font(.system(size: 11))
+                        .foregroundStyle(todo.pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                }
+                .buttonStyle(.plain)
+                .help(todo.pinned ? "取消置顶" : "置顶")
+                .accessibilityLabel(todo.pinned ? "取消置顶" : "置顶")
+            }
 
             Spacer(minLength: 4)
 
@@ -120,6 +134,7 @@ struct TodoRowView: View {
         }
         lines.append("对接人：\(todo.contact.isEmpty ? "未填写" : todo.contact)")
         lines.append("新增时间：\(Formatters.fullDateTime.string(from: todo.createdAt))")
+        lines.append(todo.pinned ? "置顶：是" : "置顶：否")
         lines.append(todo.done ? "状态：已完成" : "状态：待办")
         return lines.joined(separator: "\n")
     }

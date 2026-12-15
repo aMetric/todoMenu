@@ -341,6 +341,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ok = false
             }
 
+            // ③b 置顶：无期限事项排到更紧急的未完成事项之前；已完成事项仍保留置顶
+            if let pinTarget = self.store.todos.first(where: { $0.title == "无期限B" }) {
+                self.store.togglePin(pinTarget.id)
+                let pinnedOrder = self.store.filtered("").map(\.title)
+                if pinnedOrder != ["无期限B", "未来C", "逾期A"] {
+                    print("PIN FAIL: pinned order=\(pinnedOrder)")
+                    ok = false
+                }
+
+                // 置顶状态写入 JSON 后重新加载仍然有效
+                let reloaded = TodoStore(fileURL: SelfTest.dataURL)
+                if reloaded.todos.first(where: { $0.id == pinTarget.id })?.pinned != true {
+                    print("PIN FAIL: 置顶状态未持久化")
+                    ok = false
+                }
+
+                self.store.toggleDone(pinTarget.id)
+                let pinnedDoneOrder = self.store.filtered("").map(\.title)
+                if pinnedDoneOrder != ["无期限B", "未来C", "逾期A"] {
+                    print("PIN FAIL: pinned done order=\(pinnedDoneOrder)")
+                    ok = false
+                }
+                self.store.undo()
+                self.store.togglePin(pinTarget.id)
+                let unpinnedOrder = self.store.filtered("").map(\.title)
+                if unpinnedOrder != ["未来C", "无期限B", "逾期A"] {
+                    print("PIN FAIL: unpinned order=\(unpinnedOrder)")
+                    ok = false
+                }
+            } else {
+                print("PIN FAIL: 找不到置顶测试事项")
+                ok = false
+            }
+
+            // 旧版 JSON 没有 pinned 字段：默认未置顶，原有内容正常读取
+            let legacyURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("todomenu-legacy-selftest.json")
+            try? FileManager.default.removeItem(at: legacyURL)
+            let legacyJSON = """
+            {
+              "version": 1,
+              "todos": [{
+                "id": "00000000-0000-0000-0000-000000000001",
+                "title": "旧版数据",
+                "notes": "",
+                "deadline": null,
+                "contact": "",
+                "createdAt": "2026-01-02T03:04:05Z",
+                "done": false
+              }]
+            }
+            """
+            do {
+                try Data(legacyJSON.utf8).write(to: legacyURL)
+                let legacyStore = TodoStore(fileURL: legacyURL)
+                if legacyStore.todos.count != 1
+                    || legacyStore.todos.first?.title != "旧版数据"
+                    || legacyStore.todos.first?.pinned != false {
+                    print("PIN FAIL: 旧数据兼容失败")
+                    ok = false
+                }
+            } catch {
+                print("PIN FAIL: 无法写入旧数据夹具 \(error)")
+                ok = false
+            }
+            try? FileManager.default.removeItem(at: legacyURL)
+
             // ④ 撤销流：删除一条 → 快照存在且文案正确 → undo 恢复
             let victim = self.store.filtered("").first!
             self.store.delete(victim.id)

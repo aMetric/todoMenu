@@ -70,7 +70,7 @@ final class TodoStore: ObservableObject {
     }
 
     /// 按搜索词过滤（匹配名称、明细与对接人，不区分大小写）。
-    /// 排序（紧急度优先）：逾期 > 今天到期 > 未来有截止时间 > 无截止时间 > 已完成，
+    /// 排序：置顶 > 紧急度（逾期 > 今天到期 > 未来有截止时间 > 无截止时间 > 已完成），
     /// 同档内新的在前。用户点开面板想知道的是"现在最该做哪个"。
     func filtered(_ query: String) -> [Todo] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -83,6 +83,7 @@ final class TodoStore: ObservableObject {
             }
         let now = Date()
         return base.sorted { a, b in
+            if a.pinned != b.pinned { return a.pinned }
             let ra = a.rank(now: now)
             let rb = b.rank(now: now)
             if ra != rb { return ra < rb }
@@ -128,6 +129,13 @@ final class TodoStore: ObservableObject {
         guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
         lastSnapshot = todos
         todos[i].done.toggle()
+        save()
+    }
+
+    /// 切换置顶；置顶状态跨重启保留
+    func togglePin(_ id: UUID) {
+        guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
+        todos[i].pinned.toggle()
         save()
     }
 

@@ -4,6 +4,12 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Added
+
+- **事项置顶**：悬停待办行点图钉即可置顶，再次点击取消；置顶事项优先显示，各组内沿用紧急度排序；置顶状态本地持久化，旧数据文件缺省为未置顶
+
 ## [0.4.0] - 2026-11-19
 
 ### Added
