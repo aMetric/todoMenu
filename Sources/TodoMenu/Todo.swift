@@ -11,6 +11,10 @@ struct Todo: Identifiable, Codable, Equatable {
     var done: Bool         // 是否已完成
     var pinned: Bool       // 是否置顶
 
+    var completedAt: Date?
+    var followUpAt: Date?
+    var snoozedUntil: Date?
+
     init(
         id: UUID = UUID(),
         title: String,
@@ -19,7 +23,10 @@ struct Todo: Identifiable, Codable, Equatable {
         contact: String = "",
         createdAt: Date = Date(),
         done: Bool = false,
-        pinned: Bool = false
+        pinned: Bool = false,
+        completedAt: Date? = nil,
+        followUpAt: Date? = nil,
+        snoozedUntil: Date? = nil
     ) {
         self.id = id
         self.title = title
@@ -28,7 +35,10 @@ struct Todo: Identifiable, Codable, Equatable {
         self.contact = contact
         self.createdAt = createdAt
         self.done = done
-        self.pinned = pinned
+        self.pinned = !done && pinned
+        self.completedAt = done ? completedAt : nil
+        self.followUpAt = done ? nil : followUpAt
+        self.snoozedUntil = done ? nil : snoozedUntil
     }
 
     // MARK: - 兼容旧数据文件
@@ -36,7 +46,7 @@ struct Todo: Identifiable, Codable, Equatable {
     /// 旧数据缺少 notes / pinned 等后加字段时使用缺省值，
     /// 保证旧 todos.json 直接可用（version 仍为 1，新增字段向后兼容）。
     private enum CodingKeys: String, CodingKey {
-        case id, title, notes, deadline, contact, createdAt, done, pinned
+        case id, title, notes, deadline, contact, createdAt, done, pinned, completedAt, followUpAt, snoozedUntil
     }
 
     init(from decoder: Decoder) throws {
@@ -49,23 +59,64 @@ struct Todo: Identifiable, Codable, Equatable {
         createdAt = try c.decode(Date.self, forKey: .createdAt)
         done = try c.decode(Bool.self, forKey: .done)
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        completedAt = try c.decodeIfPresent(Date.self, forKey: .completedAt)
+        followUpAt = try c.decodeIfPresent(Date.self, forKey: .followUpAt)
+        snoozedUntil = try c.decodeIfPresent(Date.self, forKey: .snoozedUntil)
+        if done {
+            pinned = false
+            followUpAt = nil
+            snoozedUntil = nil
+        }
     }
 
-    // MARK: - 紧急度排序
+    // 跟进与截止独立排期，先到的时间决定列表和菜单栏的紧急度。
+    var nextAction: Date? {
+        [deadline, followUpAt].compactMap { $0 }.min()
+    }
 
-    /// 紧急度档位：数值越小越靠前。
-    /// 逾期(0) > 今天到期(1) > 未来有截止时间(2) > 无截止时间(3) > 已完成(4)
     func rank(now: Date = Date()) -> Int {
         if done { return 4 }
-        guard let deadline else { return 3 }
-        if deadline < now { return 0 }
-        if Calendar.current.isDateInToday(deadline) { return 1 }
+        guard let date = nextAction else { return 3 }
+        if date < now { return 0 }
+        if Calendar.current.isDate(date, inSameDayAs: now) { return 1 }
         return 2
+    }
+
+    func isToday(_ now: Date) -> Bool {
+        !done && (pinned || rank(now: now) < 2)
+    }
+
+    static func ordered(_ a: Todo, _ b: Todo) -> Bool {
+        if a.done != b.done { return !a.done }
+        if a.done {
+            let lhs = a.completedAt ?? .distantPast
+            let rhs = b.completedAt ?? .distantPast
+            if lhs != rhs { return lhs > rhs }
+        } else {
+            if a.pinned != b.pinned { return a.pinned }
+            let lhs = a.nextAction ?? .distantFuture
+            let rhs = b.nextAction ?? .distantFuture
+            if lhs != rhs { return lhs < rhs }
+        }
+        if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
+        return a.id.uuidString < b.id.uuidString
     }
 }
 
 /// 统一的日期格式
 enum Formatters {
+    static func relative(_ date: Date, now: Date) -> String {
+        let cal = Calendar.current
+        let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: date)).day
+        let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "zh_CN")))
+        switch days {
+        case 0: return time
+        case 1: return "明天 " + time
+        case -1: return "昨天 " + time
+        default: return shortDateTime.string(from: date)
+        }
+    }
+
     /// 行内短格式：10-20 18:00
     static let shortDateTime: DateFormatter = {
         let f = DateFormatter()

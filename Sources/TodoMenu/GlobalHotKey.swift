@@ -1,6 +1,21 @@
 import Carbon.HIToolbox
 import AppKit
 
+enum HotKeyChoice: String, CaseIterable {
+    case standard = "⌘⇧T"
+    case alternate = "⌥⌘T"
+    case space = "⌃⌥空格"
+    case off = "关闭"
+
+    var keys: (Int, Int) {
+        switch self {
+        case .standard, .off: return (kVK_ANSI_T, cmdKey | shiftKey)
+        case .alternate: return (kVK_ANSI_T, optionKey | cmdKey)
+        case .space: return (kVK_Space, controlKey | optionKey)
+        }
+    }
+}
+
 /// 全局快捷键（默认 Cmd+Shift+T）：任意界面拉起新增待办。
 /// 基于 Carbon RegisterEventHotKey，无需辅助功能权限；
 /// selftest/截图模式下走 mock，不注册系统热键（CI 无头环境）。
@@ -29,6 +44,22 @@ final class GlobalHotKey {
         }
     }
 
+    static var selection: HotKeyChoice {
+        get {
+            guard isEnabled else { return .off }
+            let raw = UserDefaults.standard.string(forKey: "todoMenu.hotKeyChoice") ?? ""
+            return HotKeyChoice(rawValue: raw) ?? .standard
+        }
+        set {
+            isEnabled = newValue != .off
+            if newValue != .off && !SelfTest.isEnabled && !Shot.isActive {
+                UserDefaults.standard.set(newValue.rawValue, forKey: "todoMenu.hotKeyChoice")
+            }
+        }
+    }
+
+    private var registeredChoice = HotKeyChoice.off
+
     /// 是否已向系统注册（真实环境且开关打开）
     private(set) var isRegistered = false
     private var hotKeyRef: EventHotKeyRef?
@@ -40,20 +71,22 @@ final class GlobalHotKey {
     @discardableResult
     func syncRegistration() -> Bool {
         let want = SelfTest.isEnabled || Shot.isActive ? false : Self.isEnabled
-        if want == isRegistered { return isRegistered }
+        let choice = Self.selection
+        if want == isRegistered && (!want || registeredChoice == choice) { return isRegistered }
+        if let ref = hotKeyRef { UnregisterEventHotKey(ref); hotKeyRef = nil }
         if want {
             installHandlerIfNeeded()
-            var hotKeyID = EventHotKeyID(signature: OSType(0x54444B4D) /* TDKM */, id: 1)
-            // keyCode 17 = 'T'，cmdKey + shiftKey
+            let hotKeyID = EventHotKeyID(signature: OSType(0x54444B4D) /* TDKM */, id: 1)
+            let (key, modifiers) = choice.keys
             let status = RegisterEventHotKey(
-                UInt32(kVK_ANSI_T), UInt32(cmdKey | shiftKey),
+                UInt32(key), UInt32(modifiers),
                 hotKeyID, GetApplicationEventTarget(), 0, &hotKeyRef
             )
             isRegistered = (status == noErr)
             if status != noErr { hotKeyRef = nil }
+            registeredChoice = isRegistered ? choice : .off
         } else {
-            if let ref = hotKeyRef { UnregisterEventHotKey(ref) }
-            hotKeyRef = nil
+            registeredChoice = .off
             isRegistered = false
         }
         return isRegistered

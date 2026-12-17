@@ -1,143 +1,152 @@
 import Foundation
 import UserNotifications
 
-/// 本地通知提醒：截止时间到点提醒 + 逾期补发（只发一次）+ 稍后提醒。
-/// 所有调度统一走本类，selftest/截图模式下走 mock（只记录调用，不碰系统通知中心）。
+/// 三种排期分别有稳定的 ID。编辑会替换原请求，完成或删除会清理所有相关请求。
 final class ReminderScheduler {
     static let shared = ReminderScheduler()
-
-    /// 到点提醒的 identifier 前缀（sync 时整体重排）
     static let todoPrefix = "todo."
-    /// 稍后提醒的 identifier 前缀（用户手动排期，sync 时不重排）
     static let snoozePrefix = "snooze."
-
-    /// 已补发逾期通知的标记（id|deadline 时间戳），存 UserDefaults，保证只补发一次
+    static let followPrefix = "follow."
+    static let complete = "complete"
+    static let later = "later"
+    static let resume = "resume"
     private static let notifiedKey = "todoMenu.overdueNotified"
 
-    /// mock 模式：selftest / 截图模式下置 true
     var isMock = false
-
-    /// mock 模式下本次 sync 排期的通知（sync 时清空）
+    private var generation = 0
+    private var notified = Set<String>()
     private(set) var scheduledForTest: [(id: String, date: Date?, title: String)] = []
-    /// mock 模式下历史全部通知记录（不清空，用于断言"逾期只补发一次"）
     private(set) var recordedAll: [(id: String, date: Date?, title: String)] = []
 
-    /// 请求通知权限（应用启动时调用一次；mock 模式跳过）
-    func requestAuthorization() {
-        guard !isMock else { return }
-        UNUserNotificationCenter.current().requestAuthorization(
-            options: [.alert, .sound]
-        ) { _, _ in }
+    func requestAuthorization(then ready: @escaping (Bool) -> Void) {
+        guard !isMock else { ready(true); return }
+        let center = UNUserNotificationCenter.current()
+        let done = UNNotificationAction(identifier: Self.complete, title: "标记完成")
+        let later = UNNotificationAction(identifier: Self.later, title: "10 分钟后提醒")
+        let resume = UNNotificationAction(identifier: Self.resume, title: "继续处理")
+        center.setNotificationCategories([
+            UNNotificationCategory(identifier: "task", actions: [done, later], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "follow", actions: [done, later, resume], intentIdentifiers: [])
+        ])
+        notified = Set(UserDefaults.standard.stringArray(forKey: Self.notifiedKey) ?? [])
+        center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+            DispatchQueue.main.async { ready(allowed) }
+        }
     }
 
-    /// selftest 用：清空 mock 记录
     func resetForTest() {
         recordedAll.removeAll()
         scheduledForTest.removeAll()
+        notified.removeAll()
     }
 
-    /// 待办数据变化后重排到点提醒：删掉旧排期，按当前数据重建。
-    /// 逾期且未完成的待办立即补发一条（每条只发一次，标记持久化）。
-    func sync(todos: [Todo]) {
-        if isMock {
-            scheduledForTest.removeAll()
-            rebuild(todos: todos)
-            return
+    private struct Alert {
+        let todo: Todo
+        let prefix: String
+        let time: Date
+        var id: String { prefix + todo.id.uuidString }
+        var key: String {
+            (prefix == todoPrefix ? todo.id.uuidString : id) + "|\(Int(time.timeIntervalSince1970))"
         }
-        let center = UNUserNotificationCenter.current()
-        center.getPendingNotificationRequests { requests in
-            let ids = requests
-                .map(\.identifier)
-                .filter { $0.hasPrefix(Self.todoPrefix) }
-            center.removePendingNotificationRequests(withIdentifiers: ids)
-            DispatchQueue.main.async { self.rebuild(todos: todos) }
-        }
-    }
-
-    private func rebuild(todos: [Todo]) {
-        let now = Date()
-        var notified = Set(UserDefaults.standard.stringArray(forKey: Self.notifiedKey) ?? [])
-
-        for todo in todos where !todo.done {
-            guard let deadline = todo.deadline else { continue }
-            let key = "\(todo.id.uuidString)|\(Int(deadline.timeIntervalSince1970))"
-            if deadline <= now {
-                // 逾期补发：只发一次
-                if !notified.contains(key) {
-                    notify(
-                        id: Self.todoPrefix + todo.id.uuidString,
-                        date: nil,
-                        title: "逾期：\(todo.title)",
-                        body: body(of: todo, deadline: deadline)
-                    )
-                    notified.insert(key)
-                }
-            } else {
-                notify(
-                    id: Self.todoPrefix + todo.id.uuidString,
-                    date: deadline,
-                    title: "到点：\(todo.title)",
-                    body: body(of: todo, deadline: deadline)
-                )
+        var title: String {
+            switch prefix {
+            case followPrefix: return "跟进\(todo.contact.isEmpty ? "" : " " + todo.contact)：\(todo.title)"
+            case snoozePrefix: return "稍后提醒：\(todo.title)"
+            default: return (time <= Date() ? "逾期：" : "到点：") + todo.title
             }
         }
-
-        UserDefaults.standard.set(Array(notified), forKey: Self.notifiedKey)
-    }
-
-    /// 稍后提醒：为待办在指定时间排一条一次性通知
-    func snooze(todo: Todo, at date: Date) {
-        notify(
-            id: Self.snoozePrefix + todo.id.uuidString + "|\(Int(date.timeIntervalSince1970))",
-            date: date,
-            title: "稍后提醒：\(todo.title)",
-            body: body(of: todo, deadline: todo.deadline)
-        )
-    }
-
-    /// 明天上午 9:00
-    static func tomorrowNineOClock(now: Date = Date()) -> Date {
-        let cal = Calendar.current
-        let tomorrow = cal.date(byAdding: .day, value: 1, to: now) ?? now
-        return cal.date(bySettingHour: 9, minute: 0, second: 0, of: tomorrow)
-            ?? tomorrow
-    }
-
-    // MARK: - 内部
-
-    private func body(of todo: Todo, deadline: Date?) -> String {
-        var lines: [String] = []
-        if let deadline {
-            lines.append("截止：\(Formatters.fullDateTime.string(from: deadline))")
+        var body: String {
+            var lines: [String] = []
+            if let deadline = todo.deadline {
+                lines.append("截止：\(Formatters.fullDateTime.string(from: deadline))")
+            }
+            if !todo.contact.isEmpty { lines.append("对接人：\(todo.contact)") }
+            if let line = todo.notes.split(separator: "\n").first { lines.append(String(line)) }
+            return lines.joined(separator: "\n")
         }
-        if !todo.contact.isEmpty {
-            lines.append("对接人：\(todo.contact)")
-        }
-        if let firstLine = todo.notes.split(separator: "\n").first, !firstLine.isEmpty {
-            lines.append(String(firstLine))
-        }
-        return lines.joined(separator: "\n")
     }
 
-    private func notify(id: String, date: Date?, title: String, body: String) {
-        scheduledForTest.append((id, date, title))
-        recordedAll.append((id, date, title))
-        guard !isMock else { return }
+    private static func alerts(for todo: Todo) -> [Alert] {
+        guard !todo.done else { return [] }
+        return [
+            todo.deadline.map { Alert(todo: todo, prefix: todoPrefix, time: $0) },
+            todo.followUpAt.map { Alert(todo: todo, prefix: followPrefix, time: $0) },
+            todo.snoozedUntil.map { Alert(todo: todo, prefix: snoozePrefix, time: $0) }
+        ].compactMap { $0 }
+    }
 
+    /// 通知中心可能留有上次改期前的通知，旧按钮不能再修改新排期。
+    static func isCurrent(_ todo: Todo, identifier: String, key: String) -> Bool {
+        alerts(for: todo).contains { $0.id == identifier && $0.key == key }
+    }
+
+    func sync(todos: [Todo], now: Date = Date()) {
+        let alerts = todos.flatMap(Self.alerts)
+        if isMock {
+            scheduledForTest.removeAll()
+            for alert in alerts {
+                let late = alert.time <= now
+                if late && !notified.insert(alert.key).inserted { continue }
+                let record = (alert.id, late ? nil : alert.time, alert.title)
+                scheduledForTest.append(record)
+                recordedAll.append(record)
+            }
+            return
+        }
+
+        generation += 1
+        let current = generation
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { pending in
+            DispatchQueue.main.async {
+                guard self.generation == current else { return }
+                let planned = Set(alerts.map(\.id))
+                // v0.4 的一次性提醒只存在系统队列，继续保留尚未完成且没有重新安排的请求。
+                let legacy = Set(todos.filter { !$0.done && $0.snoozedUntil == nil }.map {
+                    Self.snoozePrefix + $0.id.uuidString
+                })
+                let obsolete = pending.map(\.identifier).filter { id in
+                    if let marker = id.firstIndex(of: "|"), legacy.contains(String(id[..<marker])) { return false }
+                    return [Self.todoPrefix, Self.followPrefix, Self.snoozePrefix].contains { id.hasPrefix($0) }
+                        && !planned.contains(id)
+                }
+                center.removePendingNotificationRequests(withIdentifiers: obsolete)
+                let queue = Dictionary(uniqueKeysWithValues: pending.map { ($0.identifier, $0) })
+                for alert in alerts {
+                    let queued = queue[alert.id]
+                    self.schedule(alert, replacing: queued, in: center)
+                }
+            }
+        }
+    }
+
+    private func schedule(_ alert: Alert, replacing pending: UNNotificationRequest?,
+                          in center: UNUserNotificationCenter) {
+        let delay = alert.time.timeIntervalSinceNow
+        let key = alert.key
+        if delay <= 0, notified.contains(key) {
+            if let pending, pending.content.userInfo["key"] as? String != key {
+                center.removePendingNotificationRequests(withIdentifiers: [alert.id])
+            }
+            return
+        }
+        if let old = pending?.content, old.userInfo["key"] as? String == key,
+           old.title == alert.title, old.body == alert.body { return }
         let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
+        content.title = alert.title
+        content.body = alert.body
         content.sound = .default
-
-        let trigger = date.map {
-            UNTimeIntervalNotificationTrigger(
-                timeInterval: max($0.timeIntervalSinceNow, 1),
-                repeats: false
-            )
+        content.categoryIdentifier = alert.prefix == Self.followPrefix ? "follow" : "task"
+        content.userInfo = ["id": alert.todo.id.uuidString, "key": key]
+        let trigger = delay > 0 ? UNTimeIntervalNotificationTrigger(timeInterval: max(delay, 1), repeats: false) : nil
+        let request = UNNotificationRequest(identifier: alert.id, content: content, trigger: trigger)
+        // 已经交给系统的定时通知不应在到期后的下一次编辑时再次补发。
+        notified.insert(key)
+        center.add(request) { error in
+            DispatchQueue.main.async {
+                if error != nil { self.notified.remove(key) }
+                UserDefaults.standard.set(Array(self.notified), forKey: Self.notifiedKey)
+            }
         }
-        let request = UNNotificationRequest(
-            identifier: id, content: content, trigger: trigger
-        )
-        UNUserNotificationCenter.current().add(request)
     }
 }

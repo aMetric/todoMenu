@@ -1,184 +1,194 @@
 import Foundation
 import Combine
 
-/// 待办数据仓库：内存态 + 本地 JSON 文件持久化。
-/// 数据文件：~/Library/Application Support/TodoMenu/todos.json
-final class TodoStore: ObservableObject {
+/// 写入成功后再发布变更，避免界面、磁盘和通知三者不同步。
+final class TodoStore: NSObject, ObservableObject {
     @Published private(set) var todos: [Todo] = []
-    /// 最近一次破坏性操作（删除/完成切换）前的列表快照，供撤销
-    @Published private(set) var lastSnapshot: [Todo]?
+    @Published private(set) var undoAction: UndoAction?
+    @Published var errorMessage: String?
+
+    struct UndoAction {
+        let previous: Todo
+        let deleted: Bool
+        var label: String {
+            let verb = deleted ? "已删除" : previous.done ? "已恢复" : "已完成"
+            return "\(verb)「\(previous.title)」"
+        }
+    }
 
     private let fileURL: URL
-    private static let currentVersion = 1
+    private(set) var canWrite = true
+    private var backupBeforeWrite = false
+    private var expiration: DispatchWorkItem?
+    private static let currentVersion = 2
 
-    /// 磁盘文件结构（带版本号，便于后续迁移）
     private struct TodoFile: Codable {
         var version: Int
         var todos: [Todo]
     }
 
-    /// - Parameter fileURL: 自定义数据文件路径。默认使用 Application Support 下的
-    ///   `TodoMenu/todos.json`；自测模式传临时路径，避免污染真实数据。
     init(fileURL: URL? = nil) {
-        let url: URL
-        if let fileURL {
-            try? FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            url = fileURL
-        } else {
-            let supportDir = FileManager.default.urls(
-                for: .applicationSupportDirectory, in: .userDomainMask
-            ).first!
-            let dir = supportDir.appendingPathComponent("TodoMenu", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            url = dir.appendingPathComponent("todos.json")
-        }
-        self.fileURL = url
+        self.fileURL = fileURL ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first!.appendingPathComponent("TodoMenu/todos.json")
+        super.init()
         load()
     }
 
-    /// 未完成数量（面板底部展示）
-    var activeCount: Int { todos.filter { !$0.done }.count }
-
-    /// 撤销条文案
-    var deletedLabel: String {
-        guard let snapshot = lastSnapshot else { return "" }
-        let removed = snapshot.filter { old in todos.first { $0.id == old.id } == nil }
-        if !removed.isEmpty {
-            return "已删除「\(removed.first?.title ?? "")」"
-        }
-        let toggled = snapshot.filter { old in
-            todos.first { $0.id == old.id }?.done != old.done
-        }
-        if !toggled.isEmpty {
-            return "已\(toggled.first?.done == true ? "恢复" : "完成")「\(toggled.first?.title ?? "")」"
-        }
-        return "已修改"
-    }
-
-    /// 撤销条过期：清掉快照（不改变 todos）
-    func expireUndo() {
-        lastSnapshot = nil
-    }
-
-    /// 逾期未完成数量（底部展示：N 条待办，M 条逾期）
-    var overdueCount: Int {
-        let now = Date()
-        return todos.filter { !$0.done && $0.deadline.map { $0 < now } == true }.count
-    }
-
-    /// 按搜索词过滤（匹配名称、明细与对接人，不区分大小写）。
-    /// 排序：置顶 > 紧急度（逾期 > 今天到期 > 未来有截止时间 > 无截止时间 > 已完成），
-    /// 同档内新的在前。用户点开面板想知道的是"现在最该做哪个"。
     func filtered(_ query: String) -> [Todo] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = q.isEmpty
-            ? todos
-            : todos.filter {
-                $0.title.localizedCaseInsensitiveContains(q)
-                    || $0.notes.localizedCaseInsensitiveContains(q)
-                    || $0.contact.localizedCaseInsensitiveContains(q)
-            }
-        let now = Date()
-        return base.sorted { a, b in
-            if a.pinned != b.pinned { return a.pinned }
-            let ra = a.rank(now: now)
-            let rb = b.rank(now: now)
-            if ra != rb { return ra < rb }
-            if a.createdAt != b.createdAt { return a.createdAt > b.createdAt }
-            return a.id.uuidString < b.id.uuidString
+        return todos.filter { todo in
+            q.isEmpty || [todo.title, todo.notes, todo.contact].contains { $0.localizedCaseInsensitiveContains(q) }
+        }.sorted(by: Todo.ordered)
+    }
+
+    @discardableResult
+    func add(title: String, notes: String, deadline: Date?, contact: String) -> Todo? {
+        let todo = Todo(title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                        notes: notes, deadline: deadline,
+                        contact: contact.trimmingCharacters(in: .whitespacesAndNewlines))
+        return save(todos + [todo]) ? todo : nil
+    }
+
+    @discardableResult
+    func update(_ id: UUID, title: String, notes: String, deadline: Date?, contact: String) -> Todo? {
+        change(id) { todo in
+            todo.title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            todo.notes = notes
+            todo.deadline = deadline
+            todo.contact = contact.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
-    func add(title: String, notes: String, deadline: Date?, contact: String) {
-        let todo = Todo(
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            notes: notes,
-            deadline: deadline,
-            contact: contact.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        todos.append(todo)
-        save()
+    func snooze(_ id: UUID, at date: Date?) {
+        change(id) { $0.snoozedUntil = date }
     }
 
-    /// 编辑待办（按 id 更新，保留 createdAt 不变）
-    func update(
-        _ id: UUID,
-        title: String,
-        notes: String,
-        deadline: Date?,
-        contact: String
-    ) {
-        guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
-        todos[i].title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        todos[i].notes = notes
-        todos[i].deadline = deadline
-        todos[i].contact = contact.trimmingCharacters(in: .whitespacesAndNewlines)
-        save()
+    func followUp(_ id: UUID, at date: Date?) {
+        change(id) { $0.followUpAt = date }
     }
 
-    /// 稍后提醒：为该待办在指定时间排一条一次性通知
-    func snooze(_ id: UUID, at date: Date) {
-        guard let todo = todos.first(where: { $0.id == id }) else { return }
-        ReminderScheduler.shared.snooze(todo: todo, at: date)
+    func toggleDone(_ id: UUID, now: Date = Date()) {
+        change(id, undoable: true) { todo in
+            todo.done.toggle()
+            todo.completedAt = todo.done ? now : nil
+            todo.pinned = false
+            todo.followUpAt = nil
+            todo.snoozedUntil = nil
+        }
     }
 
-    func toggleDone(_ id: UUID) {
-        guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
-        lastSnapshot = todos
-        todos[i].done.toggle()
-        save()
-    }
-
-    /// 切换置顶；置顶状态跨重启保留
     func togglePin(_ id: UUID) {
-        guard let i = todos.firstIndex(where: { $0.id == id }) else { return }
-        todos[i].pinned.toggle()
-        save()
+        change(id) { $0.pinned.toggle() }
+    }
+
+    @discardableResult
+    private func change(_ id: UUID, undoable: Bool = false, _ modify: (inout Todo) -> Void) -> Todo? {
+        guard let i = todos.firstIndex(where: { $0.id == id }) else { return nil }
+        let previous = todos[i]
+        var next = todos
+        modify(&next[i])
+        if next[i].done {
+            next[i].pinned = false
+            next[i].followUpAt = nil
+            next[i].snoozedUntil = nil
+        }
+        guard save(next) else { return nil }
+        if undoable {
+            offerUndo(previous, deleted: false)
+        } else if undoAction?.previous.id == id {
+            expireUndo()
+        }
+        return next[i]
     }
 
     func delete(_ id: UUID) {
-        lastSnapshot = todos
-        todos.removeAll { $0.id == id }
-        save()
+        guard let previous = todos.first(where: { $0.id == id }),
+              save(todos.filter { $0.id != id }) else { return }
+        offerUndo(previous, deleted: true)
     }
 
-    /// 撤销最近一次删除/完成操作（快照恢复，快照清空）
+    private func offerUndo(_ previous: Todo, deleted: Bool) {
+        expiration?.cancel()
+        undoAction = UndoAction(previous: previous, deleted: deleted)
+        let work = DispatchWorkItem { [weak self] in self?.expireUndo() }
+        expiration = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: work)
+    }
+
+    func expireUndo() {
+        expiration?.cancel()
+        expiration = nil
+        undoAction = nil
+    }
+
     func undo() {
-        guard let snapshot = lastSnapshot else { return }
-        todos = snapshot
-        lastSnapshot = nil
-        save()
+        guard let action = undoAction else { return }
+        var next = todos
+        if action.deleted {
+            next.append(action.previous)
+        } else if let index = next.firstIndex(where: { $0.id == action.previous.id }) {
+            next[index] = action.previous
+        }
+        if save(next) { expireUndo() }
     }
-
-    // MARK: - 持久化
 
     private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else { return }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         do {
+            let data = try Data(contentsOf: fileURL)
             let file = try decoder.decode(TodoFile.self, from: data)
+            guard file.version <= Self.currentVersion else {
+                canWrite = false
+                errorMessage = "数据由更新版本创建，请升级后打开。"
+                return
+            }
+            backupBeforeWrite = file.version < Self.currentVersion
             todos = file.todos
-        } catch {
-            // 数据损坏：备份原文件后从空列表重新开始，避免应用打不开
+        } catch CocoaError.fileReadNoSuchFile {
+            return
+        } catch is DecodingError {
             let backup = fileURL.appendingPathExtension("bak-\(Int(Date().timeIntervalSince1970))")
-            try? FileManager.default.moveItem(at: fileURL, to: backup)
-            todos = []
+            do {
+                try FileManager.default.moveItem(at: fileURL, to: backup)
+                errorMessage = "数据格式异常，已备份为 \(backup.lastPathComponent)"
+            } catch {
+                canWrite = false
+                errorMessage = "原文件无法读取或备份，已暂停写入。"
+            }
+        } catch {
+            canWrite = false
+            errorMessage = "读取失败，已暂停写入。\(error.localizedDescription)"
         }
     }
 
-    private func save() {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(TodoFile(version: Self.currentVersion, todos: todos)) else {
-            return
+    private func save(_ next: [Todo]) -> Bool {
+        guard canWrite else {
+            errorMessage = "无法写入，请检查数据文件后重启应用。"
+            return false
         }
-        try? data.write(to: fileURL, options: .atomic)
-        // 通知外壳（菜单栏计数）数据已变化
-        NotificationCenter.default.post(name: .todosDidChange, object: nil)
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(TodoFile(version: Self.currentVersion, todos: next))
+            try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            if backupBeforeWrite {
+                let backup = fileURL.appendingPathExtension("v1.bak")
+                if !FileManager.default.fileExists(atPath: backup.path) {
+                    try FileManager.default.copyItem(at: fileURL, to: backup)
+                }
+                backupBeforeWrite = false
+            }
+            try data.write(to: fileURL, options: .atomic)
+            todos = next
+            errorMessage = nil
+            NotificationCenter.default.post(name: .todosDidChange, object: self)
+            return true
+        } catch {
+            errorMessage = "未保存。\(error.localizedDescription)"
+            return false
+        }
     }
 }

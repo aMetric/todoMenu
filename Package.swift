@@ -10,6 +10,7 @@ let package = Package(
         .executableTarget(
             name: "TodoMenu",
             path: "Sources/TodoMenu"
-        )
+        ),
+        .testTarget(name: "TodoMenuTests", dependencies: ["TodoMenu"])
     ]
 )

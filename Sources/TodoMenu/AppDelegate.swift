@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import CoreText
 import SwiftUI
+import UserNotifications
 
 /// 应用外壳：NSStatusItem（菜单栏 "TODO" 文字图标）+ NSPopover（承载 SwiftUI 内容）。
 /// 弃用 MenuBarExtra(.window)：弹层内容高度变化时 macOS 会抛 AppKit 约束异常导致应用退出。
@@ -9,7 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var popover: NSPopover?
     private var hosting: NSHostingController<AnyView>?
-    private var sizeObserver: NSObjectProtocol?
+    private var clockTimer: Timer?
     /// 数据变化时重排提醒通知（多个通知合并到主线程一次 sync）
     private var reminderSyncPending = false
     private var selftestHeights: [CGFloat] = []
@@ -45,15 +46,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupEditMenu()
         // 系统通知提醒：selftest/截图模式走 mock，不碰系统通知中心
         ReminderScheduler.shared.isMock = SelfTest.isEnabled || Shot.isActive
-        ReminderScheduler.shared.requestAuthorization()
+        if !ReminderScheduler.shared.isMock {
+            UNUserNotificationCenter.current().delegate = self
+        }
+        ReminderScheduler.shared.requestAuthorization { [weak self] allowed in
+            guard let self else { return }
+            if !allowed && store.errorMessage == nil {
+                store.errorMessage = "系统通知未开启，请在系统设置的“通知”中允许 TodoMenu 发送提醒。"
+            }
+            syncReminders()
+        }
+        refreshStatus()
+        clockTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            self?.refreshStatus()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+        ) { [weak self] _ in self?.refreshStatus() }
+        NotificationCenter.default.addObserver(
+            forName: .displayChanged, object: nil, queue: .main
+        ) { [weak self] _ in self?.refreshStatus() }
         setupGlobalHotKey()
-        sizeObserver = NotificationCenter.default.addObserver(
-            forName: .todosDidChange, object: nil, queue: .main
+        NotificationCenter.default.addObserver(
+            forName: .todosDidChange, object: store, queue: .main
         ) { [weak self] _ in
             self?.syncReminders()
+            self?.refreshStatus()
         }
         // 内容变化时（表单开合、增删改查、搜索过滤）同步弹层尺寸
-        sizeObserver = NotificationCenter.default.addObserver(
+        NotificationCenter.default.addObserver(
             forName: .popoverSizeDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             self?.syncPopoverSize()
@@ -71,6 +92,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // MARK: - 菜单栏图标
+
+    private func refreshStatus() {
+        guard let button = statusItem?.button else { return }
+        let raw = UserDefaults.standard.string(forKey: MenuDisplay.key) ?? ""
+        let mode = MenuDisplay(rawValue: raw) ?? .urgent
+        let status = mode.status(for: store.todos, at: Date())
+        let icon = NSImage(systemSymbolName: status.icon, accessibilityDescription: "TodoMenu")
+        icon?.isTemplate = true
+        button.image = icon
+        button.imagePosition = .imageLeading
+        button.title = status.text.isEmpty ? "" : " " + status.text
+        NotificationCenter.default.post(name: .clockChanged, object: nil)
+    }
 
     private func setupStatusItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -95,11 +129,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let popover = NSPopover()
         popover.behavior = .transient // 点击面板外部自动关闭
         popover.animates = false      // 关闭弹层动画，规避尺寸变化崩溃
-        let content = AnyView(
-            PopoverView()
-                .environmentObject(store)
-                .frame(width: 340)
-        )
+        let view = PopoverView().environmentObject(store)
+        let content: AnyView
+        if Shot.isActive && CommandLine.arguments.contains("--dark") {
+            popover.appearance = NSAppearance(named: .darkAqua)
+            content = AnyView(view.environment(\.colorScheme, .dark))
+        } else {
+            content = AnyView(view)
+        }
         let hosting = NSHostingController(rootView: content)
         popover.contentViewController = hosting
         self.hosting = hosting
@@ -121,7 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 数据变化 → 重排提醒通知
     private func syncReminders() {
-        guard !reminderSyncPending else { return }
+        guard store.canWrite, !reminderSyncPending else { return }
         reminderSyncPending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
@@ -181,7 +218,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             NotificationCenter.default.post(name: .openAddForm, object: nil)
         }
-        GlobalHotKey.shared.syncRegistration()
+        if !GlobalHotKey.shared.syncRegistration(), GlobalHotKey.isEnabled, !SelfTest.isEnabled, !Shot.isActive {
+            store.errorMessage = "全局快捷键不可用，请在设置中更换。"
+        }
     }
 
     @objc private func togglePopover(_ sender: Any?) {
@@ -189,6 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if popover.isShown {
             popover.performClose(nil)
         } else {
+            refreshStatus()
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             popover.contentViewController?.view.window?.makeKey()
             // 首次布局完成后再校准一次尺寸
@@ -318,7 +358,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for t in self.store.todos { self.store.delete(t.id) }
             // 清空提醒 mock 记录与逾期补发标记，让 ⑦ 的断言只覆盖本轮数据
             ReminderScheduler.shared.resetForTest()
-            UserDefaults.standard.removeObject(forKey: "todoMenu.overdueNotified")
             let now = Date()
             self.store.add(title: "逾期A", notes: "", deadline: now.addingTimeInterval(-3600), contact: "")
             self.store.add(title: "无期限B", notes: "", deadline: nil, contact: "")
@@ -341,7 +380,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ok = false
             }
 
-            // ③b 置顶：无期限事项排到更紧急的未完成事项之前；已完成事项仍保留置顶
+            // ③b 置顶：无期限事项排到更紧急的未完成事项之前；已完成事项自动取消置顶
             if let pinTarget = self.store.todos.first(where: { $0.title == "无期限B" }) {
                 self.store.togglePin(pinTarget.id)
                 let pinnedOrder = self.store.filtered("").map(\.title)
@@ -359,7 +398,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
                 self.store.toggleDone(pinTarget.id)
                 let pinnedDoneOrder = self.store.filtered("").map(\.title)
-                if pinnedDoneOrder != ["无期限B", "未来C", "逾期A"] {
+                if pinnedDoneOrder != ["未来C", "无期限B", "逾期A"] || self.store.todos.contains(where: { $0.pinned }) {
                     print("PIN FAIL: pinned done order=\(pinnedDoneOrder)")
                     ok = false
                 }
@@ -411,7 +450,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // ④ 撤销流：删除一条 → 快照存在且文案正确 → undo 恢复
             let victim = self.store.filtered("").first!
             self.store.delete(victim.id)
-            if self.store.lastSnapshot == nil {
+            if self.store.undoAction == nil {
                 print("UNDO FAIL: 删除后无快照")
                 ok = false
             }
@@ -419,7 +458,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("UNDO FAIL: 删除未生效")
                 ok = false
             }
-            let label = self.store.deletedLabel
+            let label = self.store.undoAction?.label ?? ""
             if !label.contains(victim.title) || !label.contains("已删除") {
                 print("UNDO FAIL: label=\(label)")
                 ok = false
@@ -429,7 +468,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("UNDO FAIL: 撤销未恢复")
                 ok = false
             }
-            if self.store.lastSnapshot != nil {
+            if self.store.undoAction != nil {
                 print("UNDO FAIL: 撤销后快照未清空")
                 ok = false
             }
@@ -487,7 +526,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             // 稍后提醒：排一条 10 分钟后，identifier 前缀正确
             if let anyTodo = self.store.todos.first(where: { !$0.done && $0.deadline != nil }) {
-                sched.snooze(todo: anyTodo, at: Date().addingTimeInterval(600))
+                self.store.snooze(anyTodo.id, at: Date().addingTimeInterval(600))
+                sched.sync(todos: self.store.todos)
                 if !sched.recordedAll.contains(where: {
                     $0.id.hasPrefix(ReminderScheduler.snoozePrefix)
                 }) {
@@ -594,6 +634,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch scene.name {
             case "form":
                 NotificationCenter.default.post(name: SelfTest.openForm, object: nil)
+                step(0.2) {
+                    NotificationCenter.default.post(name: SelfTest.setFormTitle, object: "明天下午3点 找@张三 确认接口文档")
+                }
+            case "history":
+                if let task = store.todos.first(where: { $0.done }) {
+                    NotificationCenter.default.post(name: .revealTodo, object: task)
+                }
             case "edit":
                 if let first = store.filtered("").first {
                     NotificationCenter.default.post(
@@ -606,6 +653,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             case "empty":
                 for t in store.todos { store.delete(t.id) }
+                store.expireUndo()
             default:
                 break
             }
@@ -618,7 +666,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 各场景的示例数据
     private func seedShotData(_ scene: String) {
         let cal = Calendar.current
-        let now = Date()
+        let now = Shot.referenceDate
         let yesterday = cal.date(byAdding: .day, value: -1, to: now) ?? now
         let today18 = cal.date(bySettingHour: 18, minute: 0, second: 0, of: now) ?? now
         let tomorrow = cal.date(byAdding: .day, value: 1, to: now) ?? now
@@ -631,11 +679,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             deadline: tomorrow10,
             contact: "李四"
         )
-        store.add(title: "写周报", notes: "", deadline: today18, contact: "张三")
-        store.add(title: "提交报销单", notes: "", deadline: yesterday, contact: "王五")
+        if let design = store.todos.last {
+            store.togglePin(design.id)
+        }
+        if let review = store.todos.first {
+            store.followUp(review.id, at: now.addingTimeInterval(1800))
+        }
+        store.add(title: "确认上线清单", notes: "", deadline: today18, contact: "")
+        store.add(title: "写周报", notes: "", deadline: now.addingTimeInterval(-7200), contact: "张三")
+        store.add(title: "提交报销单", notes: "", deadline: yesterday.addingTimeInterval(3600), contact: "王五")
         store.add(title: "整理项目 Roadmap", notes: "", deadline: nil, contact: "")
         if let last = store.todos.last {
-            store.toggleDone(last.id) // 展示已完成样式
+            store.toggleDone(last.id, now: now.addingTimeInterval(-4 * 3600))
+            store.expireUndo()
         }
     }
 
@@ -658,7 +714,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         var finalImage = image
         if composeMenubar {
-            finalImage = Self.composePanelWithMenubar(panel: image)
+            let style = MenuDisplay.urgent.status(for: store.todos, at: Shot.referenceDate)
+            finalImage = Self.composePanelWithMenubar(panel: image, scale: window.backingScaleFactor, status: style)
         }
         let rep = NSBitmapImageRep(cgImage: finalImage)
         guard let data = rep.representation(using: .png, properties: [:]) else {
@@ -677,8 +734,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 主截图合成：弹层左上角对齐，上方拼一条仿菜单栏（含 SF Symbols 图标、时间、
     /// 深浅渐变壁纸底色），让"菜单栏应用"的使用场景一眼可读
-    static func composePanelWithMenubar(panel: CGImage) -> CGImage {
-        let scale: CGFloat = 2
+    static func composePanelWithMenubar(panel: CGImage, scale: CGFloat, status: (icon: String, text: String)) -> CGImage {
         let menubarH: CGFloat = 24
         let padLeading: CGFloat = 16
         let padTop: CGFloat = 12
@@ -717,10 +773,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
 
         // 菜单栏：图标 + 菜单文字 + 时间，白色 85%
-        let icon = NSImage(systemSymbolName: AppDelegate.menubarSymbol, accessibilityDescription: nil)
+        let icon = NSImage(systemSymbolName: status.icon, accessibilityDescription: nil)
         icon?.isTemplate = true
         let iconSize: CGFloat = 15
-        let iconX = padLeading + 10
+        let iconX = padLeading + panelW / 2 - iconSize
         let iconY = (menubarH - iconSize) / 2
         if let icon,
            let iconCG = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) {
@@ -735,20 +791,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 菜单栏右侧时间（CoreText 直画，避免 NSGraphicsContext 依赖）
         let timeAttrs: [NSAttributedString.Key: Any] = [
-            .font: NSFont.menuBarFont(ofSize: 0),
+            .font: NSFont.menuBarFont(ofSize: 12 * scale),
             .foregroundColor: NSColor(calibratedWhite: 1, alpha: 0.92),
         ]
-        let timeStr = NSAttributedString(string: "10月16日 周四 12:34", attributes: timeAttrs)
+        let stamp = DateFormatter()
+        stamp.locale = Locale(identifier: "zh_CN")
+        stamp.dateFormat = "M月d日 E HH:mm"
+        let timeStr = NSAttributedString(string: stamp.string(from: Shot.referenceDate), attributes: timeAttrs)
         let timeSize = timeStr.size()
-        let timeX = canvasW - padTrailing - timeSize.width
-        let timeY = (menubarH - timeSize.height) / 2
+        let timeX = (canvasW - padTrailing) * scale - timeSize.width
         // CoreText 坐标原点左下、y 向上：文字基线放进菜单栏条（顶部 menubarH pt）
         let line = CTLineCreateWithAttributedString(timeStr)
         ctx.textPosition = CGPoint(
-            x: timeX * scale,
-            y: (canvasH - timeSize.height - (menubarH - timeSize.height) / 2) * scale
+            x: timeX,
+            y: (canvasH - menubarH / 2) * scale - timeSize.height * 0.34
         )
         CTLineDraw(line, ctx)
+        let count = NSAttributedString(string: status.text, attributes: timeAttrs)
+        ctx.textPosition = CGPoint(x: (iconX + iconSize + 4) * scale,
+                                   y: (canvasH - menubarH / 2) * scale - timeSize.height * 0.34)
+        CTLineDraw(CTLineCreateWithAttributedString(count), ctx)
 
         // 淡描边：让弹层在深色底上更"浮"
         // CGContext 坐标原点在左下；NSImage/NSAttributedString 绘制原点在左下（ flipped 无关）
@@ -820,6 +882,9 @@ enum SelfTest {
 /// 截图模式常量（--shot <场景>=<输出路径>；不带的场景默认 panel）
 /// 场景：panel 主面板（合成菜单栏）/ form 新增表单 / edit 编辑 / undo 撤销条 / empty 空状态
 enum Shot {
+    /// 截图固定在本地 16 点，让同一组示例同时展示已逾期、待跟进和今天到期的状态。
+    static let referenceDate = Calendar.current.date(bySettingHour: 16, minute: 0, second: 0, of: Date()) ?? Date()
+
     struct Scene {
         let name: String
         let path: String
@@ -853,6 +918,9 @@ enum LaunchAtLoginCLI {
 }
 
 extension Notification.Name {
+    static let revealTodo = Notification.Name("todoMenu.revealTodo")
+    static let clockChanged = Notification.Name("todoMenu.clockChanged")
+    static let displayChanged = Notification.Name("todoMenu.displayChanged")
     /// 弹层内容发生变化，需要重新计算尺寸
     static let popoverSizeDidChange = Notification.Name("todoMenu.popoverSizeDidChange")
 
@@ -861,4 +929,43 @@ extension Notification.Name {
 
     /// 全局快捷键触发：面板内打开新增表单
     static let openAddForm = Notification.Name("todoMenu.openAddForm")
+}
+
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            defer { completionHandler() }
+            let request = response.notification.request
+            guard let raw = request.content.userInfo["id"] as? String, let id = UUID(uuidString: raw),
+                  let todo = self.store.todos.first(where: { $0.id == id && !$0.done }) else { return }
+            if response.actionIdentifier != UNNotificationDefaultActionIdentifier {
+                guard let key = request.content.userInfo["key"] as? String,
+                      ReminderScheduler.isCurrent(todo, identifier: request.identifier, key: key) else { return }
+            }
+            switch response.actionIdentifier {
+            case ReminderScheduler.complete:
+                self.store.toggleDone(id)
+            case ReminderScheduler.later:
+                let later = Date().addingTimeInterval(600)
+                if request.identifier.hasPrefix(ReminderScheduler.followPrefix), todo.followUpAt != nil {
+                    self.store.followUp(id, at: later)
+                } else {
+                    self.store.snooze(id, at: later)
+                }
+            case ReminderScheduler.resume:
+                self.store.followUp(id, at: nil)
+            case UNNotificationDefaultActionIdentifier:
+                NSApp.activate(ignoringOtherApps: true)
+                if self.popover?.isShown != true { self.togglePopover(nil) }
+                NotificationCenter.default.post(name: .revealTodo, object: todo)
+            default: break
+            }
+        }
+    }
 }

@@ -20,6 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 测试录入、分组、迁移和提醒
+        run: swift test --disable-xctest
+
       - name: 构建 Universal .app（arm64 + x86_64）
         run: ./scripts/bundle.sh
 

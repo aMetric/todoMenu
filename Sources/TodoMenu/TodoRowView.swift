@@ -1,145 +1,163 @@
 import SwiftUI
 
-/// 列表中的一行：勾选框 + 名称 + 图钉 + 截止时间（短格式）+ 悬停操作。
-/// 鼠标悬停显示 tooltip：名称 / 截止时间 / 对接人 / 新增时间。
 struct TodoRowView: View {
     @EnvironmentObject private var store: TodoStore
     let todo: Todo
-    var onEdit: (Todo) -> Void
+    let now: Date
+    let showPin: Bool
+    let onEdit: (Todo) -> Void
+    let onFollowUp: (Todo, Date?) -> Void
+    let onCustomDate: (Todo) -> Void
 
-    @State private var isHovering = false
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
 
-    private var deadlineState: DeadlineState {
-        guard !todo.done, let deadline = todo.deadline else { return .none }
-        if deadline < Date() { return .overdue }
-        if Calendar.current.isDateInToday(deadline) { return .today }
-        return .normal
+    private var displayTime: Date? { todo.done ? todo.completedAt : todo.nextAction }
+    private var overdue: Bool { !todo.done && todo.rank(now: now) == 0 }
+    private var overdueColor: Color {
+        scheme == .dark ? Color(red: 1, green: 0.53, blue: 0.49) : Color(red: 0.76, green: 0.21, blue: 0.19)
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                store.toggleDone(todo.id)
-            } label: {
+        HStack(spacing: 6) {
+            Button { store.toggleDone(todo.id) } label: {
                 Image(systemName: todo.done ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 15))
-                    .foregroundStyle(todo.done ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(.tint))
+                    .font(.system(size: 17))
+                    .foregroundStyle(todo.done ? Color.green : Color.secondary.opacity(0.78))
+                    .frame(width: 28, height: 32)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .help(todo.done ? "标记为未完成" : "标记为完成")
+            .accessibilityLabel(todo.done ? "恢复待办" : "标记完成")
+            .help(todo.done ? "恢复待办" : "标记完成")
 
-            Text(todo.title)
-                .font(.system(size: 13))
-                .lineLimit(1)
-                .strikethrough(todo.done)
-                .foregroundStyle(titleColor)
-
-            // 图钉跟在标题后，悬停时不会挤动标题；置顶后常显
-            if todo.pinned || isHovering {
-                Button {
-                    store.togglePin(todo.id)
-                } label: {
-                    Image(systemName: todo.pinned ? "pin.fill" : "pin")
-                        .font(.system(size: 11))
-                        .foregroundStyle(todo.pinned ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                }
-                .buttonStyle(.plain)
-                .help(todo.pinned ? "取消置顶" : "置顶")
-                .accessibilityLabel(todo.pinned ? "取消置顶" : "置顶")
-            }
-
-            Spacer(minLength: 4)
-
-            if let deadline = todo.deadline {
-                Text(Formatters.shortDateTime.string(from: deadline))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(deadlineColor)
-            }
-
-            if isHovering {
-                Button {
-                    store.delete(todo.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("删除")
-            }
-
-            if isHovering, !todo.done, todo.deadline != nil {
-                Menu {
-                    Button("10 分钟后") { store.snooze(todo.id, at: Date().addingTimeInterval(600)) }
-                    Button("1 小时后") { store.snooze(todo.id, at: Date().addingTimeInterval(3600)) }
-                    Button("明天 9:00") {
-                        store.snooze(todo.id, at: ReminderScheduler.tomorrowNineOClock())
+            Button { onEdit(todo) } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 5) {
+                        Text(todo.title)
+                            .font(.system(size: 14, weight: .medium))
+                            .strikethrough(todo.done)
+                            .foregroundStyle(todo.done ? .secondary : .primary)
+                            .lineLimit(1)
+                        if todo.pinned && showPin {
+                            Image(systemName: "pin.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tint)
+                                .accessibilityLabel("置顶")
+                        }
                     }
-                } label: {
-                    Image(systemName: "bell")
-                        .font(.system(size: 11))
+                    if !todo.done, let info = detail {
+                        HStack(spacing: 4) {
+                            Image(systemName: todo.followUpAt != nil ? "bubble.left" : "bell")
+                                .font(.system(size: 10))
+                            Text(info).lineLimit(1)
+                        }
+                        .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
+                    }
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                .frame(maxWidth: .infinity, minHeight: 33, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("编辑待办")
+            .help(tooltip)
+
+            if let date = displayTime {
+                HStack(spacing: 4) {
+                    if overdue {
+                        Image(systemName: "exclamationmark.circle").font(.system(size: 11))
+                            .accessibilityLabel("已逾期")
+                    }
+                    Text(Formatters.relative(date, now: now))
+                        .font(.system(size: 12).monospacedDigit())
+                }
+                .foregroundStyle(overdue ? overdueColor : Color.secondary)
                 .fixedSize()
-                .help("稍后提醒")
+                .help(tooltip)
             }
-
-            if isHovering {
-                Button {
-                    onEdit(todo)
-                } label: {
-                    Image(systemName: "pencil")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("编辑")
+            // 始终保留菜单的宽度，鼠标移入时只改变可见性。
+            Menu { actions } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 22, height: 28)
+                    .contentShape(Rectangle())
             }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(.secondary)
+            .opacity(hovering ? 1 : 0)
+            .accessibilityLabel("更多操作")
+            .help("更多操作")
         }
-        .padding(.horizontal, 12)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .background(isHovering ? Color.primary.opacity(0.06) : Color.clear)
-        .help(tooltip)
-        .onHover { isHovering = $0 }
+        .background(hovering ? Color.primary.opacity(0.045) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .onHover { hovering = $0 && enabled }
+        .contextMenu { actions }
     }
 
-    // MARK: - 颜色
-
-    private var titleColor: Color {
-        if todo.done { return .secondary }
-        return deadlineState == .overdue ? .red : .primary
+    // 右侧只显示最近的行动时间，另一项排期保留在副标题和完整详情里。
+    private var detail: String? {
+        if let follow = todo.followUpAt {
+            let name = todo.contact.isEmpty ? "等待回复" : "等\(todo.contact)回复"
+            if follow == todo.nextAction {
+                if let deadline = todo.deadline {
+                    return "跟进 · \(Formatters.relative(deadline, now: now)) 截止"
+                }
+                return "\(name) · 跟进"
+            }
+            return "\(name) · \(Formatters.relative(follow, now: now)) 跟进"
+        }
+        if let snooze = todo.snoozedUntil, snooze > now {
+            return "\(Formatters.relative(snooze, now: now)) 再提醒"
+        }
+        return nil
     }
 
-    private var deadlineColor: Color {
-        switch deadlineState {
-        case .overdue: return .red
-        case .today: return .orange
-        default: return .secondary
+    @ViewBuilder private var reminders: some View {
+        if todo.followUpAt != nil {
+            Button("已收到回复，继续处理") { onFollowUp(todo, nil) }
+        }
+        Menu(todo.followUpAt == nil ? "等待回复" : "更改跟进时间") {
+            Button("2 小时后跟进") { onFollowUp(todo, Date().addingTimeInterval(7200)) }
+            Button("明天 9:00 跟进") { onFollowUp(todo, TimePreset.tomorrow.date()) }
+            Button("自定义时间…") { onCustomDate(todo) }
+        }
+        Menu("稍后提醒") {
+            Button("10 分钟后") { store.snooze(todo.id, at: Date().addingTimeInterval(600)) }
+            Button("1 小时后") { store.snooze(todo.id, at: TimePreset.later.date()) }
+            Button("明天 9:00") { store.snooze(todo.id, at: TimePreset.tomorrow.date()) }
+            if let snooze = todo.snoozedUntil, snooze > now {
+                Button("取消稍后提醒") { store.snooze(todo.id, at: nil) }
+            }
         }
     }
 
-    // MARK: - 悬停详情
+    @ViewBuilder private var actions: some View {
+        Button(todo.done ? "恢复待办" : "标记完成") { store.toggleDone(todo.id) }
+        Button("编辑…") { onEdit(todo) }
+        if !todo.done {
+            Button(todo.pinned ? "取消置顶" : "置顶") { store.togglePin(todo.id) }
+            Divider()
+            reminders
+        }
+        Divider()
+        Button("删除", role: .destructive) { store.delete(todo.id) }
+    }
 
     private var tooltip: String {
-        var lines = ["名称：\(todo.title)"]
-        if !todo.notes.isEmpty {
-            lines.append("明细：\(todo.notes)")
-        }
-        if let deadline = todo.deadline {
-            lines.append("截止时间：\(Formatters.fullDateTime.string(from: deadline))")
-        } else {
-            lines.append("截止时间：未设置")
-        }
-        lines.append("对接人：\(todo.contact.isEmpty ? "未填写" : todo.contact)")
-        lines.append("新增时间：\(Formatters.fullDateTime.string(from: todo.createdAt))")
-        lines.append(todo.pinned ? "置顶：是" : "置顶：否")
-        lines.append(todo.done ? "状态：已完成" : "状态：待办")
+        var lines = [todo.title]
+        if !todo.notes.isEmpty { lines.append(todo.notes) }
+        if !todo.contact.isEmpty { lines.append("对接人：\(todo.contact)") }
+        let formatter = Formatters.fullDateTime
+        if let date = todo.deadline { lines.append("截止：\(formatter.string(from: date))") }
+        if let date = todo.followUpAt { lines.append("跟进：\(formatter.string(from: date))") }
+        if let date = todo.snoozedUntil, date > now { lines.append("再提醒：\(formatter.string(from: date))") }
+        if let date = todo.completedAt { lines.append("完成：\(formatter.string(from: date))") }
+        lines.append("创建：\(formatter.string(from: todo.createdAt))")
         return lines.joined(separator: "\n")
     }
-}
-
-private enum DeadlineState {
-    case none, normal, today, overdue
 }

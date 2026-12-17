@@ -7,61 +7,64 @@
 [![CI](https://github.com/aMetric/todoMenu/actions/workflows/ci.yml/badge.svg)](https://github.com/aMetric/todoMenu/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue.svg?logo=apple)](https://github.com/aMetric/todoMenu)
-[![Swift 5.9](https://img.shields.io/badge/Swift-5.9-F05138.svg?logo=swift)](https://www.swift.org)
+[![Swift 6.0](https://img.shields.io/badge/Swift-6.0-F05138.svg?logo=swift)](https://www.swift.org)
 [![Apple Silicon & Intel](https://img.shields.io/badge/Universal%20Binary-black.svg?logo=apple)](https://github.com/aMetric/todoMenu)
 [![Stars](https://img.shields.io/github/stars/aMetric/todoMenu?style=social)](https://github.com/aMetric/todoMenu)
 
 </div>
 
-常驻菜单栏的勾选图标，点击弹出极简待办面板。**数据只存在本机，无账号、无网络。** 原生 SwiftUI 实现，包体约 400KB。
+常驻菜单栏的勾选图标，点击弹出极简待办面板。**数据只存在本机，无账号、无网络。** 原生 SwiftUI 实现。
 
-A checkmark icon lives in your menu bar; click it to open a tiny todo panel. **Local-only. No account. No network.** Native SwiftUI, ~400KB.
+A checkmark icon lives in your menu bar; click it to open a tiny todo panel. **Local-only. No account. No network.** Native SwiftUI.
 
 ## 预览 Preview
 
-<p><img src="docs/shots/panel.png" width="360" alt="TodoMenu 主界面"></p>
+<p>
+  <img src="docs/shots/panel.png" width="360" alt="TodoMenu 轻量清单浅色模式">
+  <img src="docs/shots/panel-dark.png" width="360" alt="TodoMenu 轻量清单深色模式">
+</p>
 
-点菜单栏勾选图标即开面板：置顶事项优先显示，其余按**紧急度排序**（逾期红、今天橙），底部摘要随时告诉你"几条待办、几条逾期"。
+「今天」优先显示置顶事项，图钉紧跟标题。跟进和截止时间合并排序，逾期时间标红。「全部」列出所有未完成事项，包括未排期的待办。「已完成」按完成日期归档。按 **⌘F** 跨三个视图搜索名称、明细或对接人。
 
-## 🖼 核心功能 Function Tour
+## 快速添加
 
-### 秒记一条：Cmd+N 或点 ➕
+<p><img src="docs/shots/form.png" width="364" alt="快速添加时预览识别的时间和对接人"></p>
 
-<p><img src="docs/shots/form.png" width="340" alt="新增待办"></p>
+在面板内按 **⌘N**，或从任意应用按 **⌘⇧T**，在列表上方直接录入。直接输入一句话，检查预览后按 **Return** 保存，按 **Esc** 取消。取消勾选「自动识别」可按原文保存。「更多选项」可以手动修改已识别的标题、时间、对接人并填写多行明细。
 
-表单自动聚焦名称，**Enter 保存、Esc 收起**。"添加明细"可展开多行输入——开会时领导点评的几句话，原样记下来。
+| 输入示例 | 识别结果 |
+| --- | --- |
+| 明天下午3点 找@张三 确认接口文档 | 明天 15:00 截止，对接人为张三 |
+| 下周一提交报销单 | 下周一 18:00 截止 |
+| 周五下班前找@小王确认设计稿 | 周五 18:00 截止，对接人为小王 |
+| 30分钟后提醒我看邮件 | 30 分钟后到期并提醒 |
 
-### 编辑：悬停行出 ✏️
+识别在本机完成。时间写在开头，只写日期时默认 18:00。只写时刻且当天已过，默认安排到明天。用空格与正文分隔 @对接人 可减少误识别。「截止时间」菜单提供常用预设和自定义日期。
 
-<p><img src="docs/shots/edit.png" width="340" alt="编辑待办"></p>
+## 跟进与提醒
 
-改名称、改截止时间、补明细、换对接人，原条目原地更新（新增时间不变）。
+<p><img src="docs/shots/edit.png" width="364" alt="编辑截止时间、对接人与明细"></p>
 
-### 误删有后悔药
+- 点击标题直接编辑。悬停时，时间右侧会出现「…」。点它或右键打开操作菜单，可以置顶、安排提醒或删除。
+- 选择「等待回复」，安排 2 小时后、明天 9:00 或自定义时间跟进。收到回复后可选「继续处理」。跟进和截止时间独立，按先到的时间决定紧急度。
+- 「稍后提醒」额外安排一次提醒，新选择替换旧选择，不改变截止时间。系统通知支持完成或 10 分钟后再提醒，跟进通知还可直接选择继续处理。
+- 请在 macOS 系统设置中允许 TodoMenu 发送通知。完成或删除事项会取消待发提醒。完成时自动取消置顶。
 
-<p><img src="docs/shots/undo.png" width="340" alt="撤销"></p>
+## 完成记录
 
-删除或勾选完成后，底部出现 **撤销条（4 秒内有效）**，点"撤销"或按 **Cmd+Z** 即恢复。
+<p><img src="docs/shots/history.png" width="364" alt="按日期查看已完成事项并复制本周工作记录"></p>
 
-### 空状态引导
+「已完成」底部可以复制本周一以来完成的事项，按日期输出 Markdown。旧版事项缺少完成时间，归入「更早完成」，不计入本周。
 
-<p><img src="docs/shots/empty.png" width="340" alt="空状态"></p>
+<p><img src="docs/shots/undo.png" width="364" alt="撤销单条操作"></p>
 
-第一次打开不迷路：一行提示讲完全部操作。
+删除或切换完成状态后的 4 秒内，点击「撤销」或按 **⌘Z** 恢复刚才操作的那条事项。
 
-## ✨ 特性 Features
+## 菜单栏和设置
 
-- 🖥 常驻菜单栏（SF Symbols 勾选图标，自动适配明暗模式），不占 Dock，点击面板外自动收起
-- 🔍 顶部搜索框（按名称 / 明细 / 对接人实时过滤）+ 右侧 ➕ 按钮
-- 📋 列表最多显示 5 条，超出后列表内部滚动
-- ➕ 新增待办：名称（必填）、明细（选填，多行：会议要点 / 领导原话）、截止时间（可留空）、对接人（选填）；**新增时间自动记录**
-- 👆 鼠标悬停某条时展示完整信息（名称 / 明细 / 截止时间 / 对接人 / 新增时间）
-- ⏰ 截止时间已过标红、当天标橙；勾选完成后划线置灰
-- 📌 置顶：悬停事项行点图钉即可置顶，置顶行常显实心图钉，再点取消；旧数据自动兼容
-- 🔥 列表优先显示置顶事项，组内按紧急度排序：逾期 > 今天到期 > 未来有截止时间 > 无截止时间 > 已完成
-- 🔔 系统通知提醒（v0.4）：截止时间到点自动弹系统通知；已逾期的待办启动时补发一条（每条只发一次）；悬停待办行可设"稍后提醒"（10 分钟后 / 1 小时后 / 明天 9:00）；增删改后通知自动重排
-- ⌨️ 全局快捷键（v0.4）：任意界面按 **Cmd+Shift+T** 直接拉起新增表单（无需辅助功能权限，面板底部「⌘⇧T」可开关）
-- 💾 数据本地存储：`~/Library/Application Support/TodoMenu/todos.json`（带版本号，损坏自动备份重建）
+- 右下角齿轮菜单可以切换紧凑行距和图钉显示，也可以设置登录启动、全局快捷键、菜单栏显示或退出。
+- 默认仅在有逾期或待跟进事项时显示数量。也可选择仅图标、今日数量、下一项标题或倒计时。标题模式会在菜单栏显示任务内容，屏幕共享时注意隐私。
+- 全局快捷键可选 **⌘⇧T**、**⌥⌘T**、**⌃⌥空格** 或关闭。
 
 ## 安装 Installation
 
@@ -89,22 +92,10 @@ open build/TodoMenu.app
 
 `brew install --cask todo-menu` 计划在首个正式 Release 后提交至 homebrew-cask。欢迎通过 [Issue](../../issues) 催更或共建。
 
-## 使用 Usage
-
-1. 菜单栏点击勾选图标打开面板
-2. 点右上角 **+** 或按 **Cmd+N** 新增待办：名称（必填）、明细（选填，可多行）、截止时间（可留空）、对接人（选填）
-3. 点击行首圆圈标记完成；悬停该行可点图钉📌 置顶 / 取消置顶，也可编辑或删除
-4. **Cmd+N** 快速新增（表单自动聚焦名称，Enter 保存，Esc 收起）
-5. 删除 / 完成后 4 秒内可点底部 **撤销**（或 **Cmd+Z**）恢复
-6. **Cmd+Shift+T** 任意界面全局拉起新增；**Cmd+N** 在面板内新增（表单自动聚焦名称，Enter 保存，Esc 收起）
-7. 删除 / 完成后 4 秒内可点底部 **撤销**（或 **Cmd+Z**）恢复
-8. 悬停待办行可点 🔔 铃铛设置**稍后提醒**（10 分钟后 / 1 小时后 / 明天 9:00），截止时间到点会弹系统通知
-9. 面板底部 **⌘⇧T** 开关可关闭全局热键；**自启** 开关可设置登录 macOS 后自动启动（系统登录项，可在系统设置中管理）
-10. 面板右下角 **退出** 可退出应用
-
 ## 数据与隐私 Data & Privacy
 
-- 全部数据保存在本机单文件 `~/Library/Application Support/TodoMenu/todos.json`（JSON，UTF-8，带版本号）
+- 事项保存在本机 `~/Library/Application Support/TodoMenu/todos.json`。首次写入新版格式前，旧版清单会保留一份同目录的 `todos.json.v1.bak`。升级前请退出旧版，避免两个实例同时写入。
+- 菜单栏偏好、快捷键和提醒去重标记保存在本机 UserDefaults。
 - 无任何网络请求、无埋点、无第三方 SDK
 - 删除应用时同步删除该目录即可彻底清除数据
 
@@ -122,10 +113,10 @@ open build/TodoMenu.app
 
 ## 开发 Development
 
-环境要求：macOS 14+，Swift 5.9+（仅需 Xcode Command Line Tools，无需完整 Xcode）。
+环境要求：macOS 14+，Swift 6.0+（仅需 Xcode Command Line Tools，无需完整 Xcode）。
 
 ```bash
-swift run                    # 直接运行（开发调试，本机架构）
+swift test --disable-xctest  # 本地规则、数据迁移和提醒测试
 ./scripts/bundle.sh          # 打包 Universal .app
 
 # 自动化冒烟测试：模拟表单开合、增删改操作，验证无崩溃且弹层尺寸同步
@@ -133,8 +124,9 @@ swift run                    # 直接运行（开发调试，本机架构）
 
 # 生成文档截图（示例数据，不读真实数据）
 ./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot panel=docs/shots/panel.png
+./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot panel=docs/shots/panel-dark.png --dark
 ./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot form=docs/shots/form.png
-# 场景：panel（含合成菜单栏）/ form / edit / undo / empty
+# 场景：panel（含合成菜单栏）/ form / edit / undo / empty / history
 ```
 
 架构说明见 [PLAN.md](PLAN.md)（方案、数据模型、兼容性策略、实现备注）。
@@ -144,8 +136,9 @@ swift run                    # 直接运行（开发调试，本机架构）
 ```text
 Package.swift                 # SPM 工程定义（macOS 14+，零依赖）
 Sources/TodoMenu/             # SwiftUI 源码（AppKit 外壳 + SwiftUI 视图）
+Tests/TodoMenuTests/          # Swift Testing 用例
 scripts/bundle.sh             # 一键打包 Universal .app
-.github/workflows/ci.yml      # CI：macOS 14/15 构建 + 自测 + 产物
+.github/workflows/ci.yml      # CI：macOS 15 构建 + 自测 + 产物
 docs/                         # 截图等资源
 PLAN.md                       # 方案与需求文档
 CHANGELOG.md                  # 变更日志
@@ -153,11 +146,7 @@ CHANGELOG.md                  # 变更日志
 
 ## Roadmap
 
-- v0.4：系统通知提醒（到点 / 逾期 / 稍后提醒）、截止时间快捷预设、全局快捷键快速新增
-- v1.1：导出 / 导入、备份恢复、菜单栏图标主题
-- v1.2：优先级 / 标签、可选的 iCloud 同步、App 图标
-
-欢迎在 [Issues](../../issues) 提需求投票。
+后续候选包括提前提醒、重复任务、数据导入导出与备份恢复。欢迎在 [Issues](../../issues) 反馈使用场景。
 
 ## 贡献 Contributing
 
