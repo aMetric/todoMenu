@@ -85,6 +85,9 @@ struct PopoverView: View {
         .onReceive(NotificationCenter.default.publisher(for: SelfTest.editFirstRow)) { note in
             if SelfTest.isEnabled || Shot.isActive { editing = note.object as? Todo }
         }
+        .onReceive(NotificationCenter.default.publisher(for: SelfTest.showAll)) { _ in
+            if SelfTest.isEnabled || Shot.isActive { scope = .active }
+        }
     }
 
     private func beginAdd() {
@@ -186,7 +189,7 @@ struct PopoverView: View {
                                 .accessibilityAddTraits(.isHeader)
                             }
                             ForEach(group.items) { todo in
-                                TodoRowView(todo: todo, now: reference, showPin: showPins, onEdit: { editing = $0 },
+                                TodoRowView(todo: todo, now: reference, showPin: showPins, showsWeekday: scope == .active, onEdit: { editing = $0 },
                                             onFollowUp: setFollowUp, onCustomDate: { target in
                                     followDate = target.followUpAt.flatMap { $0 > now ? $0 : nil } ?? TimePreset.tomorrow.date()
                                     waiting = target

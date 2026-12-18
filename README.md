@@ -24,7 +24,7 @@ A checkmark icon lives in your menu bar; click it to open a tiny todo panel. **L
   <img src="docs/shots/panel-dark.png" width="360" alt="TodoMenu 轻量清单深色模式">
 </p>
 
-「今天」优先显示置顶事项，图钉紧跟标题。跟进和截止时间合并排序，逾期时间标红。「全部」列出所有未完成事项，包括未排期的待办。「已完成」按完成日期归档。按 **⌘F** 跨三个视图搜索名称、明细或对接人。
+「今天」优先显示置顶事项，图钉紧跟标题。跟进和截止时间合并排序，逾期时间标红。「全部」列出所有未完成事项，包括未排期的待办，日期同时标注星期（如 `12-24 周四 09:00`）。「已完成」按完成日期归档。按 **⌘F** 跨三个视图搜索名称、明细或对接人。
 
 ## 快速添加
 
@@ -125,8 +125,9 @@ swift test --disable-xctest  # 本地规则、数据迁移和提醒测试
 # 生成文档截图（示例数据，不读真实数据）
 ./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot panel=docs/shots/panel.png
 ./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot panel=docs/shots/panel-dark.png --dark
+./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot all=docs/shots/all.png
 ./build/TodoMenu.app/Contents/MacOS/TodoMenu --shot form=docs/shots/form.png
-# 场景：panel（含合成菜单栏）/ form / edit / undo / empty / history
+# 场景：panel（含合成菜单栏）/ all / form / edit / undo / empty / history
 ```
 
 架构说明见 [PLAN.md](PLAN.md)（方案、数据模型、兼容性策略、实现备注）。

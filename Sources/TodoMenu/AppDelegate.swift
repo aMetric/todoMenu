@@ -620,7 +620,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// 用示例数据打开弹层并截取面板窗口，用于生成 README 截图。
     /// 与真实数据完全隔离；应用捕获自己的窗口，无需屏幕录制权限。
-    /// 场景：panel（列表+悬停）/ form（新增表单）/ edit（编辑表单）/ undo（撤销条）/ empty（空状态）
+    /// 场景：panel（列表+悬停）/ all（全部事项）/ form（新增表单）/ edit（编辑表单）/ undo（撤销条）/ empty（空状态）
     private func runShotIfNeeded(_ scene: Shot.Scene) {
         seedShotData(scene.name)
 
@@ -641,6 +641,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if let task = store.todos.first(where: { $0.done }) {
                     NotificationCenter.default.post(name: .revealTodo, object: task)
                 }
+            case "all":
+                NotificationCenter.default.post(name: SelfTest.showAll, object: nil)
             case "edit":
                 if let first = store.filtered("").first {
                     NotificationCenter.default.post(
@@ -671,6 +673,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let today18 = cal.date(bySettingHour: 18, minute: 0, second: 0, of: now) ?? now
         let tomorrow = cal.date(byAdding: .day, value: 1, to: now) ?? now
         let tomorrow10 = cal.date(bySettingHour: 10, minute: 0, second: 0, of: tomorrow) ?? tomorrow
+        let nextWeek = cal.date(byAdding: .day, value: 5, to: now) ?? now
+        let nextWeek10 = cal.date(bySettingHour: 10, minute: 0, second: 0, of: nextWeek) ?? nextWeek
+
+        if scene == "all" {
+            store.add(title: "提交季度预算", notes: "", deadline: nextWeek10, contact: "财务")
+            store.add(title: "和设计对齐新图标", notes: "", deadline: tomorrow10, contact: "李四")
+            store.add(title: "确认上线清单", notes: "", deadline: today18, contact: "")
+            store.add(title: "提交报销单", notes: "", deadline: yesterday.addingTimeInterval(3600), contact: "王五")
+            return
+        }
 
         store.add(title: "评审团队 PR", notes: "", deadline: nil, contact: "赵六")
         store.add(
@@ -873,6 +885,7 @@ enum SelfTest {
     static let setFormTitle = Notification.Name("todoMenu.selftest.setFormTitle")
     static let toggleDeadline = Notification.Name("todoMenu.selftest.toggleDeadline")
     static let saveForm = Notification.Name("todoMenu.selftest.saveForm")
+    static let showAll = Notification.Name("todoMenu.selftest.showAll")
     static let toggleAutoLaunch = Notification.Name("todoMenu.selftest.toggleAutoLaunch")
 
     /// selftest 下自启开关的 mock 存储 key（CI 无头环境不动真实登录项）

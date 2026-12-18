@@ -5,6 +5,7 @@ struct TodoRowView: View {
     let todo: Todo
     let now: Date
     let showPin: Bool
+    let showsWeekday: Bool
     let onEdit: (Todo) -> Void
     let onFollowUp: (Todo, Date?) -> Void
     let onCustomDate: (Todo) -> Void
@@ -68,7 +69,7 @@ struct TodoRowView: View {
                         Image(systemName: "exclamationmark.circle").font(.system(size: 11))
                             .accessibilityLabel("已逾期")
                     }
-                    Text(Formatters.relative(date, now: now))
+                    Text(Formatters.relative(date, now: now, showsWeekday: showsWeekday))
                         .font(.system(size: 12).monospacedDigit())
                 }
                 .foregroundStyle(overdue ? overdueColor : Color.secondary)
@@ -105,14 +106,14 @@ struct TodoRowView: View {
             let name = todo.contact.isEmpty ? "等待回复" : "等\(todo.contact)回复"
             if follow == todo.nextAction {
                 if let deadline = todo.deadline {
-                    return "跟进 · \(Formatters.relative(deadline, now: now)) 截止"
+                    return "跟进 · \(Formatters.relative(deadline, now: now, showsWeekday: showsWeekday)) 截止"
                 }
                 return "\(name) · 跟进"
             }
-            return "\(name) · \(Formatters.relative(follow, now: now)) 跟进"
+            return "\(name) · \(Formatters.relative(follow, now: now, showsWeekday: showsWeekday)) 跟进"
         }
         if let snooze = todo.snoozedUntil, snooze > now {
-            return "\(Formatters.relative(snooze, now: now)) 再提醒"
+            return "\(Formatters.relative(snooze, now: now, showsWeekday: showsWeekday)) 再提醒"
         }
         return nil
     }

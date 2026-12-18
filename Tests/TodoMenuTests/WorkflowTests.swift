@@ -73,6 +73,16 @@ private func withFile(_ run: (URL) throws -> Void) throws {
     #expect(MenuDisplay.timer.status(for: items.filter { $0.title != "过期" }, at: now).text == "2h 0m")
 }
 
+@Test func overviewDatesIncludeChineseWeekday() {
+    let now = localDate(17, 10) // 周四
+    #expect(Formatters.relative(localDate(17, 18), now: now, showsWeekday: true) == "今天 周四 18:00")
+    #expect(Formatters.relative(localDate(18, 9), now: now, showsWeekday: true) == "明天 周五 09:00")
+    #expect(Formatters.relative(localDate(16, 8), now: now, showsWeekday: true) == "昨天 周三 08:00")
+    #expect(Formatters.relative(localDate(24, 9), now: now, showsWeekday: true) == "12-24 周四 09:00")
+    #expect(Formatters.relative(localDate(18, 9), now: now) == "明天 09:00")
+    #expect(Formatters.relative(localDate(24, 9), now: now) == "12-24 09:00")
+}
+
 @Test func undoRestoresOneItemOnly() throws {
     try withFile { url in
         let store = TodoStore(fileURL: url)

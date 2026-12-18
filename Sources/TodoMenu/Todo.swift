@@ -105,17 +105,33 @@ struct Todo: Identifiable, Codable, Equatable {
 
 /// 统一的日期格式
 enum Formatters {
-    static func relative(_ date: Date, now: Date) -> String {
+    static func relative(_ date: Date, now: Date, showsWeekday: Bool = false) -> String {
         let cal = Calendar.current
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: now), to: cal.startOfDay(for: date)).day
         let time = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "zh_CN")))
+        let weekday = showsWeekday ? shortWeekday.string(from: date) + " " : ""
         switch days {
-        case 0: return time
-        case 1: return "明天 " + time
-        case -1: return "昨天 " + time
-        default: return shortDateTime.string(from: date)
+        case 0: return showsWeekday ? "今天 " + weekday + time : time
+        case 1: return "明天 " + weekday + time
+        case -1: return "昨天 " + weekday + time
+        default: return showsWeekday ? shortDateTimeWithWeekday.string(from: date) : shortDateTime.string(from: date)
         }
     }
+
+    private static let shortWeekday: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "EEE"
+        return f
+    }()
+
+    /// “全部”视图的日期：12-24 周四 09:00
+    private static let shortDateTimeWithWeekday: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.dateFormat = "MM-dd EEE HH:mm"
+        return f
+    }()
 
     /// 行内短格式：10-20 18:00
     static let shortDateTime: DateFormatter = {

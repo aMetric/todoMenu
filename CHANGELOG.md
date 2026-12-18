@@ -4,7 +4,13 @@
 
 格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
-## [Unreleased] · 0.5.1
+## [Unreleased] · 0.5.2
+
+### Fixed
+
+- 「全部」视图的日期统一显示中文星期，例如 `12-24 周四 09:00`。今天、明天和昨天也保留星期；其他视图的紧凑写法不变。
+
+## [0.5.1] - 2026-12-18
 
 ### Changed
 
